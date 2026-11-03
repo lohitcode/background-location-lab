@@ -1,27 +1,54 @@
 # Background Location Lab
 
-A three-layer test harness for the driver-tracking architecture:
+A three-layer harness for a driver-tracking claim:
 
 ```text
-app/      Expo dev build — expo-location + foreground service + SQLite queue
-server/   Bun + Drizzle ORM + SQLite — trips, batches, points, device state
-web/      Vite + React + Leaflet — device picker, trips, path, coordinate table
+app/      Expo dev build + local `tracking` module
+          native service in :tracking, native SQLite queue, native HTTP uploader
+server/   Bun + Drizzle ORM + SQLite
+web/      Vite + React + Leaflet
 ```
 
-The app has two actions: **Start trip** and **Stop trip**. It lists old trips; opening one
-renders the path and every coordinate with the capture state (`FG`, `BG`, `CLOSED`).
+The point of this branch is the sentence an interviewer will probe: **tracking survives
+the React Native process being killed.** The service, the queue, and the upload are not
+JavaScript; they run in `dev.lohit.locationlab:tracking`.
 
-## Verified on the device
+## Why a separate process
+
+A foreground service in the main process cannot survive that process dying — the
+service *is* what keeps the process alive. To make “the RN process died, tracking
+continued” mechanically true, the service must be in its own process:
+
+```text
+main process:    dev.lohit.locationlab          React Native / Expo / UI
+service process: dev.lohit.locationlab:tracking TrackingService
+                                                 ├─ LocationManager
+                                                 ├─ SQLite queue
+                                                 ├─ HttpURLConnection uploader
+                                                 └─ foreground notification
+```
+
+The local Expo module is the bridge. `startTrip`, `stopTrip`, `getStatus`, and `flush`
+cross into the native service; the UI never touches the queue.
+
+## Verified
+
+| Proof | Result |
+|---|---|
+| Kill the RN main process with `am kill` | Main process gone; `:tracking` PID stayed; a `closed` point reached the server |
+| Foreground service | `processName=...:tracking`, `isForeground=true`, `types=0x00000008` (location) |
+| Native queue during a 35 s server outage | 7 points queued; one batch accepted 7, `duplicates: 0` after restart |
+| Force-stop | Kills both processes; documented as the limit |
+| Stale-state recovery | After force-stop/reinstall, `getStatus` reconciled `running: true` to `false` |
+| Native queue/upload | No JavaScript in the location → queue → upload path |
+
+Full commands and outputs: [`docs/v2-proof.md`](docs/v2-proof.md).
 
 | Evidence | What it shows |
 |---|---|
-| ![Dashboard](docs/dashboard.jpeg) | Device picker, trips, live path, coordinate table, batch replay, API log |
-| ![Trip detail](docs/app-trip-detail.png) | The app’s trip detail: Leaflet path and FG/BG/CLOSED coordinate rows |
-| ![Tracking](docs/app-tracking.png) | Foreground service active; Start/Stop and the old-trips list |
-
-The first run collected **50 points over 7m54s**. A dropped `adb reverse` bridge queued
-**20 points**, which were accepted in **one batch** after reconnect with `duplicates: 0`.
-Replaying that batch returned `accepted: 0`, `duplicates: 20`.
+| ![Dashboard](docs/dashboard.jpeg) | Device picker, trips, path, coordinate table, batch replay, API log |
+| ![Trip detail](docs/app-trip-detail.png) | The app’s trip detail: Leaflet path and FG/BG/CLOSED rows |
+| ![Tracking](docs/app-tracking.png) | Tracking active, Start/Stop, and the old-trips list |
 
 ## Prerequisites
 
@@ -46,65 +73,57 @@ bun run web
 bun run android
 ```
 
-If the device is attached but the app is already built, install the debug APK:
+If the app is already built:
 
 ```bash
 adb install -r app/android/app/build/outputs/apk/debug/app-debug.apk
-```
-
-Keep the USB bridge in place. `adb reverse` is per connection; rerun it after replugging:
-
-```bash
 adb reverse tcp:3000 tcp:3000
 adb reverse tcp:8081 tcp:8081
 ```
 
-The app calls `http://127.0.0.1:3000`; `adb reverse` forwards that to the host.
+The app calls `http://127.0.0.1:3000`; `adb reverse` forwards that to the host. Rerun it
+after replugging the device.
 
-## First run on the phone
+## First run
 
 1. Open **Location Lab**.
 2. Tap **Start trip**.
-3. Allow **While using the app**, then **Allow all the time** when prompted.
-4. On Android 13+, allow notifications so the foreground-service notification is visible.
+3. Allow **While using the app**, then **Allow all the time**.
+4. Allow notifications on Android 13+.
 5. Disable battery optimization for the app if the OEM battery manager is aggressive.
-6. The notification **Trip tracking** should appear.
+6. The notification **Trip tracking** appears.
 
 ## Test matrix
 
 | # | Action | Expected |
 |---|---|---|
-| 1 | Start trip, move | Points appear on the web map within a few seconds |
-| 2 | Swipe the app from recents | Notification stays; points keep arriving; source becomes `CLOSED` |
-| 3 | Airplane mode for 2 minutes | No batches; the queue grows |
-| 4 | Airplane mode off | One batch carries the backlog; no loss |
-| 5 | Stop the server, collect, restart | The app retries; the backlog flushes |
-| 6 | `adb shell am force-stop dev.lohit.locationlab` | Points stop; notification gone |
-| 7 | Reopen the app | The service restarts; the queue flushes |
-| 8 | Press **replay** on a batch in the web | `accepted: 0`, duplicates counted, total points unchanged |
-| 9 | Reboot the device | The service does not auto-start; open the app to resume |
+| 1 | Start trip, move | Points appear on the web map; source `foreground` |
+| 2 | Press Home | Source becomes `background` |
+| 3 | `adb shell am kill dev.lohit.locationlab` | Main process gone; `:tracking` alive; points continue as `closed` |
+| 4 | Server down 35 s, then restart | One batch carries the native backlog; duplicates 0 |
+| 5 | Tap **Stop trip** (after relaunch) | Service and notification stop; trip ends |
+| 6 | `adb shell am force-stop dev.lohit.locationlab` | Both processes stop — the limit |
+| 7 | Relaunch after force-stop | `getStatus` shows `running: false`, config `active: false` |
 
 Useful commands:
 
 ```bash
-adb shell dumpsys activity services dev.lohit.locationlab | grep -i location
-adb shell dumpsys notification --noredact | grep -i locationlab
-adb logcat -s ReactNativeJS ExpoLocation LocationTaskService
-adb shell dumpsys deviceidle whitelist +dev.lohit.locationlab
+adb shell ps -A | grep locationlab
+adb shell dumpsys activity services dev.lohit.locationlab | grep -E "processName|isForeground"
+adb shell dumpsys notification --noredact | grep -E "Trip tracking|channel=tracking"
+adb logcat -s ReactNativeJS LocationManager
 ```
 
 ## Coordinate source
 
-The app records a `source` on every point:
+The native service records the source from the main process’s Android importance:
 
-- **FG** — `AppState.currentState === "active"` when the fix was captured.
-- **BG** — the app was not active, but the UI heartbeat was written within the last 20 seconds
-  (the app is still alive, just backgrounded).
-- **CLOSED** — no UI heartbeat for 20 seconds; the foreground service is still feeding the task.
-- **?** — older points or a payload that did not carry a source.
+- **FG** — the main process is in the foreground.
+- **BG** — the main process is alive but not in the foreground.
+- **CLOSED** — the main process is absent (killed, or the task is gone).
+- **?** — an older record without a source.
 
-`CLOSED` is an inference, not an OS event. The foreground service keeps the process alive, so
-there is no reliable JS signal for "the task was removed" without a native callback.
+This is determined natively; there is no JavaScript heartbeat.
 
 ## API
 
@@ -120,13 +139,21 @@ there is no reliable JS signal for "the task was removed" without a native callb
 | `GET` | `/api/state` | devices, recent batches, events, totals |
 | `POST` | `/api/reset` | clear the lab database |
 
-The server stores SQLite in `server/data/lab.db` (WAL). The Drizzle schema is
+SQLite lives in `server/data/lab.db` (WAL). The Drizzle schema is
 `server/src/schema.ts`; `bun run db:generate` generates a migration.
 
-## Notes
+## Limits
 
-- `expo-location`'s `foregroundService` option creates the Android notification and keeps the
-  service alive after the app is swiped from recents when `killServiceOnDestroy: false`.
-- A force-stop stops everything; no library or module can survive it.
-- iOS background execution is best-effort and a force-quit stops it. This lab is Android-first.
-- The app's map is a WebView with Leaflet and OpenStreetMap tiles; no Google Maps key is needed.
+- **Force-stop stops everything.** No app architecture survives it.
+- **iOS is out of scope.** Background location is best-effort and a force-quit stops it.
+- **OEM battery managers** can still kill the service. Test on the target fleet and guide
+  users through battery settings.
+- **The boot receiver is implemented but not yet verified** on this device.
+- The app’s map is a WebView with Leaflet and OpenStreetMap tiles; no Google Maps key is
+  needed.
+
+## Baseline
+
+`main` holds the earlier demo: `expo-location`’s foreground service, an app-side SQLite
+queue, and the same server/dashboard. The v2 branch replaces the JS data path with the
+native `:tracking` service and adds the proof above.

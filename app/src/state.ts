@@ -1,27 +1,23 @@
 import * as Battery from "expo-battery";
 import * as Device from "expo-device";
 import * as Location from "expo-location";
-import * as TaskManager from "expo-task-manager";
 import { AppState } from "react-native";
+import Tracking from "../modules/tracking/src/TrackingModule";
 import { postState } from "./api";
-import { API_URL, LOCATION_TASK } from "./config";
-import { getDeviceId, getLastError, getLastSync, queueDepth } from "./db";
+import { API_URL } from "./config";
+import { getDeviceId } from "./db";
 import type { DeviceState } from "./types";
 
 export async function reportState(): Promise<void> {
   const deviceId = await getDeviceId();
 
-  const [foreground, background, taskRegistered, serviceRunning, queue, lastSync, lastError, battery] =
-    await Promise.all([
-      Location.getForegroundPermissionsAsync(),
-      Location.getBackgroundPermissionsAsync(),
-      TaskManager.isTaskRegisteredAsync(LOCATION_TASK),
-      Location.hasStartedLocationUpdatesAsync(LOCATION_TASK),
-      queueDepth(),
-      getLastSync(),
-      getLastError(),
-      Battery.getBatteryLevelAsync().catch(() => -1),
-    ]);
+  const [foreground, background, battery] = await Promise.all([
+    Location.getForegroundPermissionsAsync(),
+    Location.getBackgroundPermissionsAsync(),
+    Battery.getBatteryLevelAsync().catch(() => -1),
+  ]);
+
+  const status = Tracking.getStatus();
 
   const appState =
     AppState.currentState === "active"
@@ -46,11 +42,11 @@ export async function reportState(): Promise<void> {
         : background.status === "denied"
           ? "denied"
           : "undetermined",
-    taskRegistered,
-    serviceRunning,
-    queueDepth: queue,
-    lastSyncAt: lastSync,
-    lastError,
+    taskRegistered: status.running,
+    serviceRunning: status.running,
+    queueDepth: status.queueDepth,
+    lastSyncAt: status.lastSyncAt,
+    lastError: status.lastError,
     batteryLevel: battery >= 0 ? battery : null,
     apiUrl: API_URL,
     reportedAt: Date.now(),

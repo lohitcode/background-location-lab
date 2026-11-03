@@ -1,18 +1,10 @@
-import * as BackgroundTask from "expo-background-task";
 import * as Crypto from "expo-crypto";
 import * as Location from "expo-location";
-import * as TaskManager from "expo-task-manager";
 import { PermissionsAndroid, Platform } from "react-native";
+import Tracking from "../modules/tracking/src/TrackingModule";
 import { endTrip as apiEndTrip, startTrip as apiStartTrip } from "./api";
-import { LOCATION_TASK, SYNC_TASK } from "./config";
-import {
-  clearActiveTripId,
-  getActiveTripId,
-  getDeviceId,
-  setActiveTripId,
-  setLastError,
-} from "./db";
-import { flushAll } from "./task";
+import { API_URL } from "./config";
+import { getDeviceId } from "./db";
 
 export async function startTrip(label: string): Promise<{ tripId: string }> {
   const foreground = await Location.requestForegroundPermissionsAsync();
@@ -31,43 +23,27 @@ export async function startTrip(label: string): Promise<{ tripId: string }> {
 
   const deviceId = await getDeviceId();
   const tripId = Crypto.randomUUID();
+
   await apiStartTrip(deviceId, tripId, label);
-  await setActiveTripId(tripId);
 
-  await Location.startLocationUpdatesAsync(LOCATION_TASK, {
-    accuracy: Location.Accuracy.High,
-    timeInterval: 10_000,
-    distanceInterval: 0,
-    pausesUpdatesAutomatically: false,
-    foregroundService: {
-      notificationTitle: "Trip tracking",
-      notificationBody: "Location tracking is active",
-      notificationColor: "#38e8c6",
-      killServiceOnDestroy: false,
-    },
-  });
-
-  if (!(await TaskManager.isTaskRegisteredAsync(SYNC_TASK))) {
-    await BackgroundTask.registerTaskAsync(SYNC_TASK, { minimumInterval: 15 });
+  const started = Tracking.startTrip(API_URL, deviceId, tripId, label);
+  if (!started) {
+    throw new Error("Native tracking service did not start.");
   }
 
   return { tripId };
 }
 
 export async function stopTrip(): Promise<void> {
-  const tripId = await getActiveTripId();
-  await Location.stopLocationUpdatesAsync(LOCATION_TASK).catch(() => undefined);
-  await flushAll();
-  if (tripId) {
-    await apiEndTrip(tripId).catch(async (error) => {
-      await setLastError(error instanceof Error ? error.message : String(error));
-    });
+  const status = Tracking.getStatus();
+  Tracking.stopTrip();
+  if (status.tripId) {
+    await apiEndTrip(status.tripId).catch(() => undefined);
   }
-  await clearActiveTripId();
 }
 
 export async function isRunning(): Promise<boolean> {
-  return Location.hasStartedLocationUpdatesAsync(LOCATION_TASK);
+  return Tracking.getStatus().running;
 }
 
 export async function permissionState(): Promise<{ foreground: string; background: string }> {
