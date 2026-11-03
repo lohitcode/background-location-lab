@@ -1,0 +1,12 @@
+node_modules/
+server/data/*.db
+server/data/*.db-*
+web/dist/
+app/.expo/
+app/dist/
+app/android/
+app/ios/
+/*.png
+/*.jpeg
+
+.claude/

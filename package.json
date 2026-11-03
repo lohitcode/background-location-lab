@@ -1,0 +1,12 @@
+{
+  "name": "background-location-lab",
+  "private": true,
+  "scripts": {
+    "install:all": "cd server && bun install && cd ../web && bun install && cd ../app && bun install",
+    "server": "cd server && bun run dev",
+    "web": "cd web && bun run dev",
+    "app": "cd app && bunx expo start",
+    "android": "cd app && bunx expo run:android",
+    "typecheck": "cd server && bun run typecheck && cd ../web && bun run typecheck && cd ../app && bunx tsc --noEmit"
+  }
+}

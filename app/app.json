@@ -1,0 +1,41 @@
+{
+  "expo": {
+    "name": "Location Lab",
+    "slug": "location-lab",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "scheme": "locationlab",
+    "userInterfaceStyle": "dark",
+    "icon": "./assets/icon.png",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "dev.lohit.locationlab"
+    },
+    "android": {
+      "package": "dev.lohit.locationlab",
+      "adaptiveIcon": {
+        "backgroundColor": "#0B0F14",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-sqlite",
+      "expo-background-task",
+      [
+        "expo-location",
+        {
+          "isAndroidBackgroundLocationEnabled": true,
+          "isAndroidForegroundServiceEnabled": true,
+          "isIosBackgroundLocationEnabled": true,
+          "locationAlwaysAndWhenInUsePermission": "Allow Location Lab to track your trip."
+        }
+      ]
+    ]
+  }
+}
