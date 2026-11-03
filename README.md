@@ -11,6 +11,75 @@ web/      Vite + React + Leaflet — device picker, trips, path, coordinate tabl
 The app has two actions: **Start trip** and **Stop trip**. It lists old trips; opening one
 renders the path and every coordinate with the capture state (`FG`, `BG`, `CLOSED`).
 
+## Workflow (baseline)
+
+This branch is the **same-process** implementation: the service, the queue, and the
+uploader all live in the React Native process.
+
+```text
+Start trip
+  -> permissions
+  -> POST /api/trips/start
+  -> expo-location FGS + notification
+  -> TaskManager task per fix
+       -> SQLite queue (app-side)
+       -> postBatch -> server
+            -> fail: rows stay
+            -> next task retries
+       -> background-task retry ~15m
+Stop trip
+  -> stop updates -> flush -> end trip
+```
+
+```mermaid
+flowchart TD
+  A[Start trip] --> B[Request permissions]
+  B --> C[POST /api/trips/start]
+  C --> D[Location.startLocationUpdatesAsync]
+  D --> E[Android FGS + notification<br/>same process]
+  E --> F[TaskManager location task]
+  F --> G[SQLite queue<br/>app-side]
+  G --> H[postBatch]
+  H --> I[POST /api/locations/batch]
+  I -->|2xx| J[markSynced]
+  I -->|failure| K[markFailed<br/>rows stay]
+  K --> L[next fix or sync task]
+  L --> H
+  M[background-task<br/>~15 min] --> H
+  N[Stop trip] --> O[stopLocationUpdatesAsync]
+  O --> H
+  H --> P[end trip]
+```
+
+### What survives what
+
+| Event | Collection | Queue | Upload |
+|---|---|---|---|
+| Swipe from recents | continues (FGS, same process) | app-side SQLite | JS task continues |
+| `adb shell am kill` | stops | SQLite persists | stops until app reopens |
+| Force-stop | stops | persists | stops |
+| Reboot | stops | persists | stops until app opens |
+
+### Where the code lives
+
+| File | Role |
+|---|---|
+| `app/App.tsx` | Start/Stop, trips, map, coordinate rows |
+| `app/src/location.ts` | Permissions + `expo-location` start/stop |
+| `app/src/task.ts` | Location task + `flushAll` |
+| `app/src/db.ts` | App-side SQLite queue |
+| `app/src/api.ts` | Batch, state, trips, points |
+| `app/src/state.ts` | State report |
+| `server/src/db.ts` | Drizzle/SQLite batch dedupe |
+| `web/src/App.tsx` | Device/trip picker, map, coordinates |
+
+### Why this branch is not the process-death claim
+
+The foreground service is in the **main process**. `am kill` takes the service with it. The
+SQLite queue survives, but collection and upload stop until the app reopens. The
+`feat/native-tracking-service` branch moves the service, queue, and upload into
+`:tracking` and proves the stronger claim.
+
 ## Verified on the device
 
 | Evidence | What it shows |
