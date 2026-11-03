@@ -31,6 +31,81 @@ service process: dev.lohit.locationlab:tracking TrackingService
 The local Expo module is the bridge. `startTrip`, `stopTrip`, `getStatus`, and `flush`
 cross into the native service; the UI never touches the queue.
 
+## Workflow (native v2)
+
+```text
+main process                 :tracking
+-----------                  ---------
+Expo UI                      Service
+  | start/stop                  | GPS
+  v                             v
+Module  --- config --->      SQLite
+  ^                             |
+  | status.json                 v
+  +------------------------  upload
+```
+
+```mermaid
+flowchart TD
+  A[Start trip] --> B[Request permissions]
+  B --> C[POST /api/trips/start]
+  C --> D[Tracking.startTrip]
+  D --> E[Write tracking-config.json]
+  E --> F[startForegroundService]
+  F --> G[TrackingService :tracking]
+  G --> H[startForeground + notification]
+  H --> I[LocationManager]
+  I --> J[onLocationChanged]
+  J --> K[source via ActivityManager]
+  K --> L[INSERT tracking.db]
+  L --> M[flush]
+  M --> N[POST /api/locations/batch]
+  N -->|2xx| O[markSynced]
+  N -->|failure| P[markFailed<br/>rows stay]
+  P --> Q[next location]
+  Q --> M
+  R[Stop trip] --> S[ACTION_STOP]
+  S --> T[removeUpdates]
+  T --> M
+  M --> U[stopForeground + stopSelf]
+  V[am kill main] -.-> G
+  W[force-stop] -.->|kills both| G
+```
+
+### What survives what
+
+| Event | Collection | Queue | Upload | Source |
+|---|---|---|---|---|
+| Main process killed (`am kill`) | continues | native SQLite | continues | `closed` |
+| Swipe from recents | continues | native SQLite | continues | `closed` after UI gone |
+| Server down | continues | native queue grows | retries next fix | unchanged |
+| Force-stop | stops | SQLite persists | stops | — |
+| Reboot | boot receiver attempts | SQLite persists | resumes if service starts | — |
+
+### Where the code lives
+
+| File | Role |
+|---|---|
+| `app/modules/tracking/src/TrackingModule.ts` | JS bridge |
+| `.../TrackingModule.kt` | `startTrip`, `stopTrip`, `getStatus`, `flush` |
+| `.../TrackingService.kt` | `:tracking` lifecycle, notification, location |
+| `.../TrackingDatabase.kt` | Native SQLite queue |
+| `.../TrackingUploader.kt` | Batch POST, duplicate-safe retry |
+| `.../TrackingConfig.kt` / `TrackingStatus.kt` | Cross-process files |
+| `.../BootReceiver.kt` | Boot restart (unverified) |
+| `app/App.tsx` | Start/Stop, trips, map, coordinates |
+
+### The proof path
+
+1. Start a trip; the service starts in `:tracking`.
+2. Press Home; `adb shell am kill dev.lohit.locationlab` removes the main process.
+3. `:tracking` stays foreground; the next fix is written natively and uploaded.
+4. The server sees `source: closed`.
+5. Stop the server for 35 s; restart; the next fix flushes the native backlog in one batch.
+6. Force-stop is the limit; `getStatus` reconciles the stale status on the next launch.
+
+See [`docs/v2-proof.md`](docs/v2-proof.md) for the exact commands and outputs.
+
 ## Verified
 
 | Proof | Result |
