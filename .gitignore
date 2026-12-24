@@ -10,3 +10,6 @@ app/ios/
 /*.jpeg
 
 .claude/
+
+app/modules/*/android/build/
+app/modules/*/android/.gradle/

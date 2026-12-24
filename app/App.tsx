@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
-  AppState,
   Platform,
   Pressable,
   SafeAreaView,
@@ -15,16 +14,10 @@ import {
 import { fetchDeviceTrips, fetchTripPoints } from "./src/api";
 import TripMap from "./src/components/TripMap";
 import { API_URL } from "./src/config";
-import {
-  getDeviceId,
-  getLastError,
-  getLastSync,
-  initDb,
-  queueDepth,
-  setUiAliveAt,
-} from "./src/db";
-import { isRunning, permissionState, startTrip, stopTrip } from "./src/location";
+import { getDeviceId, initDb } from "./src/db";
+import { permissionState, startTrip, stopTrip } from "./src/location";
 import { reportState } from "./src/state";
+import Tracking from "./modules/tracking/src/TrackingModule";
 import type { LocationPoint, PointSource, TripSummary } from "./src/types";
 
 const MONO = Platform.OS === "android" ? "monospace" : "Menlo";
@@ -102,11 +95,12 @@ export default function App() {
   const refreshHome = useCallback(async () => {
     try {
       const id = await getDeviceId();
+      const status = Tracking.getStatus();
       setDeviceId(id);
-      setRunning(await isRunning());
-      setQueue(await queueDepth());
-      setLastSync(await getLastSync());
-      setLastError(await getLastError());
+      setRunning(status.running);
+      setQueue(status.queueDepth);
+      setLastSync(status.lastSyncAt);
+      setLastError(status.lastError);
       setPermissions(await permissionState());
       setTrips(await fetchDeviceTrips(id));
     } catch (error) {
@@ -126,21 +120,11 @@ export default function App() {
 
     const homeTimer = setInterval(() => void refreshHome(), 5000);
     const stateTimer = setInterval(() => void reportState().catch(() => undefined), 10_000);
-    const heartbeat = setInterval(() => {
-      if (AppState.currentState === "active") void setUiAliveAt(Date.now());
-    }, 5000);
-    void setUiAliveAt(Date.now());
-
-    const subscription = AppState.addEventListener("change", (next) => {
-      if (next === "active") void setUiAliveAt(Date.now());
-    });
 
     return () => {
       active = false;
       clearInterval(homeTimer);
       clearInterval(stateTimer);
-      clearInterval(heartbeat);
-      subscription.remove();
     };
   }, [refreshHome, addLog]);
 
@@ -342,6 +326,28 @@ export default function App() {
           ))}
         </View>
 
+        {__DEV__ && running && (
+          <Pressable
+            style={styles.kill}
+            onPress={() =>
+              Alert.alert(
+                "Kill RN process?",
+                "The native :tracking process should keep collecting and uploading.",
+                [
+                  { text: "Cancel", style: "cancel" },
+                  {
+                    text: "Kill",
+                    style: "destructive",
+                    onPress: () => Tracking.killMainProcess(),
+                  },
+                ],
+              )
+            }
+          >
+            <Text style={styles.killText}>Kill RN process (proof)</Text>
+          </Pressable>
+        )}
+
         <Text style={styles.footer}>
           device {deviceId.slice(0, 8)} · api {API_URL}
         </Text>
@@ -464,6 +470,19 @@ const styles = StyleSheet.create({
     color: "#ff6b6b",
     fontSize: 12,
     marginBottom: 12,
+  },
+  kill: {
+    borderWidth: 1,
+    borderColor: "rgba(255,107,107,0.35)",
+    borderRadius: 10,
+    paddingVertical: 12,
+    alignItems: "center",
+    marginBottom: 12,
+  },
+  killText: {
+    color: "#ff6b6b",
+    fontSize: 12,
+    fontWeight: "600",
   },
   tripRow: {
     flexDirection: "row",

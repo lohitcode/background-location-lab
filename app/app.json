@@ -26,13 +26,12 @@
     },
     "plugins": [
       "expo-sqlite",
-      "expo-background-task",
       [
         "expo-location",
         {
           "isAndroidBackgroundLocationEnabled": true,
-          "isAndroidForegroundServiceEnabled": true,
-          "isIosBackgroundLocationEnabled": true,
+          "isAndroidForegroundServiceEnabled": false,
+          "isIosBackgroundLocationEnabled": false,
           "locationAlwaysAndWhenInUsePermission": "Allow Location Lab to track your trip."
         }
       ]
