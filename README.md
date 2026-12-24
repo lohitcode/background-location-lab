@@ -9,7 +9,7 @@ server/   Bun + Drizzle ORM + SQLite
 web/      Vite + React + Leaflet
 ```
 
-The point of this branch is the sentence an interviewer will probe: **tracking survives
+The point of this lab is the sentence an interviewer will probe: **tracking survives
 the React Native process being killed.** The service, the queue, and the upload are not
 JavaScript; they run in `dev.lohit.locationlab:tracking`.
 
@@ -31,7 +31,7 @@ service process: dev.lohit.locationlab:tracking TrackingService
 The local Expo module is the bridge. `startTrip`, `stopTrip`, `getStatus`, and `flush`
 cross into the native service; the UI never touches the queue.
 
-## Workflow (native v2)
+## Workflow
 
 ```text
 main process                 :tracking
@@ -229,6 +229,8 @@ SQLite lives in `server/data/lab.db` (WAL). The Drizzle schema is
 
 ## Baseline
 
-`main` holds the earlier demo: `expo-location`’s foreground service, an app-side SQLite
-queue, and the same server/dashboard. The v2 branch replaces the JS data path with the
-native `:tracking` service and adds the proof above.
+Earlier in this repository's history is the first demo: `expo-location`’s foreground
+service, an app-side SQLite queue, and the same server/dashboard. It showed why a
+foreground service in the main process does not survive process death. The current
+implementation replaces that JS data path with the native `:tracking` service and adds
+the proof above.
